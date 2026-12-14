@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -22,10 +23,14 @@ public class MybatisPlusAutoConfiguration {
 
     /**
      * 组装 MyBatis-Plus 核心拦截器链。
+     * <p>应用自行配置整条链时，可将 {@code a02.mybatis-plus.default-interceptor.enabled} 设为
+     * {@code false}，并按需注册分页和乐观锁。此开关不影响审计字段填充。</p>
      *
      * @return MyBatis-Plus 拦截器
      */
     @Bean
+    @ConditionalOnProperty(prefix = "a02.mybatis-plus.default-interceptor", name = "enabled",
+            matchIfMissing = true)
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         // 分页插件

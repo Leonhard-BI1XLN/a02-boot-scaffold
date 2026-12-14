@@ -83,6 +83,16 @@ Swagger：<http://localhost:8083/swagger-ui.html>
 mvn -B -ntp clean verify
 ```
 
+## 自定义 MyBatis-Plus 分页
+
+默认拦截器链包含分页和乐观锁。应用已有一条完整的 `MybatisPlusInterceptor` 链时，重复分页可能导致查询返回空页或生成两次 `LIMIT`。可在应用配置中关闭默认链。
+
+```properties
+a02.mybatis-plus.default-interceptor.enabled=false
+```
+
+该选项只关闭框架提供的整条链。应用若需乐观锁，须在自己的链中注册。审计字段填充仍生效。未设置此项时行为不变。
+
 ## License
 
 [MIT](LICENSE) © 2026 a02-boot contributors
