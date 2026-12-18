@@ -51,6 +51,38 @@ class StartupBannerTest {
         assertThat(banner()).contains("Local:").doesNotContain("API Docs", "Swagger UI");
     }
 
+    @Test
+    void showsHttpsLinksWithTheActualPortAndContext() {
+        environment.withProperty("server.ssl.enabled", "true")
+                .withProperty("server.servlet.context-path", "/catalog");
+        assertThat(banner()).contains("https://localhost:18083/catalog/swagger-ui.html",
+                        "https://localhost:18083/catalog/v3/api-docs")
+                .doesNotContain("http://");
+    }
+
+    @Test
+    void usesBootSslDefaultsWhenOnlyABundleIsConfigured() {
+        environment.withProperty("server.ssl.bundle", "demo");
+        assertThat(banner()).contains("https://localhost:18083/v3/api-docs")
+                .doesNotContain("http://");
+    }
+
+    @Test
+    void explicitDisableOverridesSslBundle() {
+        environment.withProperty("server.ssl.bundle", "demo")
+                .withProperty("server.ssl.enabled", "false");
+        assertThat(banner()).contains("http://localhost:18083/v3/api-docs")
+                .doesNotContain("https://");
+    }
+
+    @Test
+    void rootContextDoesNotDuplicateTheSlashInDocLinks() {
+        environment.withProperty("server.servlet.context-path", "/");
+        assertThat(banner()).contains("http://localhost:18083/swagger-ui.html",
+                        "http://localhost:18083/v3/api-docs")
+                .doesNotContain(":18083//");
+    }
+
     private String banner() {
         Logger logger = (Logger) LoggerFactory.getLogger(WebBannerAutoConfiguration.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();

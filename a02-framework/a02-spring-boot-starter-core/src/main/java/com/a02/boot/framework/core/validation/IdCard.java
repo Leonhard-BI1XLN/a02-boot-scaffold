@@ -11,7 +11,7 @@ import java.lang.annotation.*;
  * 支持 15 位和 18 位身份证号
  * </p>
  */
-@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.TYPE_USE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Constraint(validatedBy = IdCardValidator.class)

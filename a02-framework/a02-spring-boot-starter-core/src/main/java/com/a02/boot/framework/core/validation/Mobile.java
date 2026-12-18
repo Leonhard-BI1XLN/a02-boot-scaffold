@@ -11,7 +11,7 @@ import java.lang.annotation.*;
  * 支持中国大陆 11 位手机号
  * </p>
  */
-@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.TYPE_USE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Constraint(validatedBy = MobileValidator.class)

@@ -11,7 +11,7 @@ import java.lang.annotation.*;
  * 比 javax.validation.constraints.Email 更严格
  * </p>
  */
-@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.TYPE_USE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Constraint(validatedBy = EmailValidator.class)

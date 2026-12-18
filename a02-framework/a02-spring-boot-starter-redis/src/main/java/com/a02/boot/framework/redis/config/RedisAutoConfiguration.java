@@ -18,6 +18,7 @@ import org.redisson.codec.TypedJsonJacksonCodec;
 import org.redisson.spring.starter.RedissonAutoConfigurationCustomizer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.PropertyMapper;
 import org.springframework.context.annotation.Bean;
 
 import java.time.LocalDateTime;
@@ -66,30 +67,31 @@ public class RedisAutoConfiguration {
                     .setNettyThreads(redissonProperties.getNettyThreads())
                     .setUseScriptCache(true)
                     .setCodec(codec);
-
-            RedissonProperties.SingleServerConfig singleServerConfig = redissonProperties.getSingleServerConfig();
-            if (ObjectUtil.isNotNull(singleServerConfig)) {
-                config.useSingleServer()
-                        .setTimeout(singleServerConfig.getTimeout())
-                        .setClientName(singleServerConfig.getClientName())
-                        .setIdleConnectionTimeout(singleServerConfig.getIdleConnectionTimeout())
-                        .setSubscriptionConnectionPoolSize(singleServerConfig.getSubscriptionConnectionPoolSize())
-                        .setConnectionMinimumIdleSize(singleServerConfig.getConnectionMinimumIdleSize())
-                        .setConnectionPoolSize(singleServerConfig.getConnectionPoolSize());
+            
+            PropertyMapper mapper = PropertyMapper.get().alwaysApplyingWhenNonNull();
+            var single = redissonProperties.getSingleServerConfig();
+            if (single != null) {
+                var server = config.useSingleServer();
+                mapper.from(single::getTimeout).to(server::setTimeout);
+                mapper.from(single::getClientName).to(server::setClientName);
+                mapper.from(single::getIdleConnectionTimeout).to(server::setIdleConnectionTimeout);
+                mapper.from(single::getSubscriptionConnectionPoolSize).to(server::setSubscriptionConnectionPoolSize);
+                mapper.from(single::getConnectionMinimumIdleSize).to(server::setConnectionMinimumIdleSize);
+                mapper.from(single::getConnectionPoolSize).to(server::setConnectionPoolSize);
             }
-            RedissonProperties.ClusterServersConfig clusterServersConfig = redissonProperties.getClusterServersConfig();
-            if (ObjectUtil.isNotNull(clusterServersConfig)) {
-                config.useClusterServers()
-                        .setTimeout(clusterServersConfig.getTimeout())
-                        .setClientName(clusterServersConfig.getClientName())
-                        .setIdleConnectionTimeout(clusterServersConfig.getIdleConnectionTimeout())
-                        .setSubscriptionConnectionPoolSize(clusterServersConfig.getSubscriptionConnectionPoolSize())
-                        .setMasterConnectionMinimumIdleSize(clusterServersConfig.getMasterConnectionMinimumIdleSize())
-                        .setMasterConnectionPoolSize(clusterServersConfig.getMasterConnectionPoolSize())
-                        .setSlaveConnectionMinimumIdleSize(clusterServersConfig.getSlaveConnectionMinimumIdleSize())
-                        .setSlaveConnectionPoolSize(clusterServersConfig.getSlaveConnectionPoolSize())
-                        .setReadMode(clusterServersConfig.getReadMode())
-                        .setSubscriptionMode(clusterServersConfig.getSubscriptionMode());
+            var cluster = redissonProperties.getClusterServersConfig();
+            if (cluster != null) {
+                var server = config.useClusterServers();
+                mapper.from(cluster::getTimeout).to(server::setTimeout);
+                mapper.from(cluster::getClientName).to(server::setClientName);
+                mapper.from(cluster::getIdleConnectionTimeout).to(server::setIdleConnectionTimeout);
+                mapper.from(cluster::getSubscriptionConnectionPoolSize).to(server::setSubscriptionConnectionPoolSize);
+                mapper.from(cluster::getMasterConnectionMinimumIdleSize).to(server::setMasterConnectionMinimumIdleSize);
+                mapper.from(cluster::getMasterConnectionPoolSize).to(server::setMasterConnectionPoolSize);
+                mapper.from(cluster::getSlaveConnectionMinimumIdleSize).to(server::setSlaveConnectionMinimumIdleSize);
+                mapper.from(cluster::getSlaveConnectionPoolSize).to(server::setSlaveConnectionPoolSize);
+                mapper.from(cluster::getReadMode).to(server::setReadMode);
+                mapper.from(cluster::getSubscriptionMode).to(server::setSubscriptionMode);
             }
 
             log.info("初始化Redis配置");

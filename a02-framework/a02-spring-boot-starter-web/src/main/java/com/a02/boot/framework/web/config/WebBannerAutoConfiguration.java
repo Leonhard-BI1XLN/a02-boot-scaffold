@@ -9,6 +9,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.web.server.Ssl;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
@@ -67,8 +69,14 @@ public class WebBannerAutoConfiguration {
         public void run(ApplicationArguments args) {
             try {
                 String contextPath = environment.getProperty("server.servlet.context-path", "");
+                if ("/".equals(contextPath)) {
+                    contextPath = "";
+                }
+                // 只配置 SSL bundle 时也沿用 Spring Boot 的默认启用规则。
+                Ssl ssl = Binder.get(environment).bind("server.ssl", Ssl.class).orElse(null);
+                String scheme = Ssl.isEnabled(ssl) ? "https" : "http";
                 String appName = environment.getProperty("spring.application.name", "application");
-                String localUrl = "http://localhost:" + resolvePort() + contextPath;
+                String localUrl = scheme + "://localhost:" + resolvePort() + contextPath;
 
                 StringBuilder banner = new StringBuilder()
                         .append(System.lineSeparator())
@@ -77,7 +85,7 @@ public class WebBannerAutoConfiguration {
                         .append("----------------------------------------------------------").append(System.lineSeparator())
                         .append("  Local:       ").append(localUrl).append(System.lineSeparator());
 
-                String networkUrl = buildNetworkUrl(contextPath);
+                String networkUrl = buildNetworkUrl(scheme, contextPath);
                 if (networkUrl != null) {
                     banner.append("  Network:     ").append(networkUrl).append(System.lineSeparator());
                 }
@@ -115,10 +123,10 @@ public class WebBannerAutoConfiguration {
         /**
          * 构建局域网访问地址，多网卡/容器环境下解析失败时不打印该行
          */
-        private String buildNetworkUrl(String contextPath) {
+        private String buildNetworkUrl(String scheme, String contextPath) {
             try {
                 String ip = InetAddress.getLocalHost().getHostAddress();
-                return "http://" + ip + ":" + resolvePort() + contextPath;
+                return scheme + "://" + ip + ":" + resolvePort() + contextPath;
             } catch (Exception e) {
                 return null;
             }

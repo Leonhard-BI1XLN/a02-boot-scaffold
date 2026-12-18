@@ -13,7 +13,7 @@ import java.lang.annotation.*;
  * 枚举类需要实现 {@link BasicEnum} 接口
  * </p>
  */
-@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.TYPE_USE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Constraint(validatedBy = InEnumValidator.class)

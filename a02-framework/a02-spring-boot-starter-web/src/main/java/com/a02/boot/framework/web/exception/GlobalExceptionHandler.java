@@ -5,14 +5,18 @@ import com.a02.boot.framework.common.enums.ResponseEnum;
 import com.a02.boot.framework.core.exception.BizException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.Order;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.BindException;
+import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * 全局异常处理类
@@ -29,8 +33,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ApiResponse<Map<String, String>> handleValidationException(
             MethodArgumentNotValidException ex) {
-        FieldError fieldError = ex.getBindingResult().getFieldError();
-        String message = fieldError != null ? fieldError.getDefaultMessage() : "参数校验失败";
+        String message = validationMessage(ex.getBindingResult(), "参数校验失败");
         log.warn("参数校验异常: {}", message);
         return ApiResponse.failed(ResponseEnum.BAD_REQUEST.getCode(), message);
     }
@@ -40,8 +43,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(BindException.class)
     public ApiResponse<Map<String, String>> handleBindException(BindException ex) {
-        FieldError fieldError = ex.getBindingResult().getFieldError();
-        String message = fieldError != null ? fieldError.getDefaultMessage() : "参数绑定失败";
+        String message = validationMessage(ex.getBindingResult(), "参数绑定失败");
         log.warn("参数绑定异常: {}", message);
         return ApiResponse.failed(ResponseEnum.BAD_REQUEST.getCode(), message);
     }
@@ -87,5 +89,13 @@ public class GlobalExceptionHandler {
     public ApiResponse<Void> handleGenericException(Exception ex) {
         log.error("系统异常: {}", ex.getMessage(), ex);
         return ApiResponse.failed(ResponseEnum.INTERNAL_SERVER_ERROR);
+    }
+
+    private static String validationMessage(BindingResult result, String fallback) {
+        return Stream.concat(result.getFieldErrors().stream(), result.getGlobalErrors().stream())
+                .map(ObjectError::getDefaultMessage)
+                .filter(StringUtils::hasText)
+                .findFirst()
+                .orElse(fallback);
     }
 }

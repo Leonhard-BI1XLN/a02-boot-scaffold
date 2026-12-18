@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.lang.UUID;
 import com.a02.boot.framework.common.constants.CommonConstants;
+import com.a02.boot.framework.common.domain.ApiResponse;
 import com.a02.boot.framework.core.utils.IPUtils;
 import com.a02.boot.framework.web.log.annotation.WebLog;
 import com.a02.boot.framework.web.log.entity.ApiLog;
@@ -21,6 +22,7 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.slf4j.event.Level;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -31,6 +33,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+
+import static com.a02.boot.framework.common.constants.CommonConstants.TRACE_ID_HEADER;
 
 /**
  * 操作日志记录处理。
@@ -45,8 +49,6 @@ public class LogAspect {
 
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
-
-    private static final String TRACE_ID_HEADER = CommonConstants.TRACE_ID_HEADER;
 
     /**
      * 请求参数 / 响应体 / 异常信息写入日志的最大长度，超出部分截断并补省略号
@@ -120,6 +122,11 @@ public class LogAspect {
             if (e != null) {
                 apiLog.setStatus(1);
                 apiLog.setErrorMsg(truncate(ExceptionUtil.getMessage(e), MAX_CONTENT_LENGTH));
+            } else if (jsonResult instanceof ApiResponse<?> result
+                    && result.getCode() >= 400 && result.getCode() < 600) {
+                // ApiResponse 沿用 HTTP 码语义。只记业务码，避免把响应正文复制到错误字段。
+                apiLog.setStatus(1);
+                apiLog.setErrorMsg("ApiResponse code=" + result.getCode());
             }
 
             Long startedAt = START_TIME.get();
@@ -134,12 +141,13 @@ public class LogAspect {
             String params = webLog.isSaveRequestData() ? orDash(apiLog.getRequest()) : "-";
             String response = webLog.isSaveResponseData() ? orDash(apiLog.getResponse()) : "-";
 
-            if (e == null) {
+            if (apiLog.getStatus() == 0) {
                 log.info("[WebLog] method={} path={} cost={}ms title={} type={} operator={} params={} response={}",
                         apiLog.getHttpMethod(), apiLog.getUrl(), apiLog.getCostTime(),
                         apiLog.getTitle(), apiLog.getBusinessType(), operator, params, response);
             } else {
-                log.error("[WebLog] method={} path={} cost={}ms title={} type={} operator={} params={} error={}",
+                log.atLevel(e == null ? Level.WARN : Level.ERROR)
+                        .log("[WebLog] method={} path={} cost={}ms title={} type={} operator={} params={} error={}",
                         apiLog.getHttpMethod(), apiLog.getUrl(), apiLog.getCostTime(),
                         apiLog.getTitle(), apiLog.getBusinessType(), operator, params,
                         orDash(apiLog.getErrorMsg()));

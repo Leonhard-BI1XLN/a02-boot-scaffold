@@ -11,7 +11,7 @@ import java.lang.annotation.*;
  * 校验字符串是否只包含中文字符
  * </p>
  */
-@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.TYPE_USE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @Constraint(validatedBy = ChineseValidator.class)

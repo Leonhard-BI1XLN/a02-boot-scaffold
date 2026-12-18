@@ -51,11 +51,11 @@ public class ApiLog implements Serializable {
      */
     private String response;
     /**
-     * 请求状态（0正常 1异常）
+     * 请求状态（0 正常，1 抛出异常或直接返回业务码为 400 到 599 的 ApiResponse）
      */
     private Integer status;
     /**
-     * exception 错误信息
+     * 异常信息或 ApiResponse 失败业务码
      */
     private String errorMsg;
     /**
