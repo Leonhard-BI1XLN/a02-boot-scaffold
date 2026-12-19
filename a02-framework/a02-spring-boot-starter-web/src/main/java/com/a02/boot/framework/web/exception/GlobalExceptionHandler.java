@@ -5,10 +5,10 @@ import com.a02.boot.framework.common.enums.ResponseEnum;
 import com.a02.boot.framework.core.exception.BizException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
-import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -89,6 +89,14 @@ public class GlobalExceptionHandler {
     public ApiResponse<Void> handleGenericException(Exception ex) {
         log.error("系统异常: {}", ex.getMessage(), ex);
         return ApiResponse.failed(ResponseEnum.INTERNAL_SERVER_ERROR);
+    }
+    
+    /**
+     * 处理必填请求体缺失或内容无法解析的情况。
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ApiResponse<Void> handleUnreadableBody() {
+        return ApiResponse.failed(ResponseEnum.BAD_REQUEST);
     }
 
     private static String validationMessage(BindingResult result, String fallback) {

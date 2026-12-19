@@ -1,89 +1,165 @@
 package com.a02.boot.framework.protection.ratelimiter;
 
-import cn.dev33.satoken.stp.StpUtil;
-import cn.hutool.core.util.StrUtil;
+import com.a02.boot.framework.common.enums.ResponseEnum;
 import com.a02.boot.framework.core.exception.BizException;
 import com.a02.boot.framework.core.utils.IPUtils;
+import com.a02.boot.framework.protection.support.ProtectionSpelEvaluator;
+import com.a02.boot.framework.protection.support.ProtectionUserResolver;
+import com.a02.boot.framework.protection.support.SaTokenProtectionUserResolver;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.reflect.MethodSignature;
-import org.springframework.core.DefaultParameterNameDiscoverer;
-import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.expression.EvaluationContext;
-import org.springframework.expression.Expression;
-import org.springframework.expression.ExpressionParser;
-import org.springframework.expression.spel.standard.SpelExpressionParser;
-import org.springframework.expression.spel.support.StandardEvaluationContext;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.util.StringUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.util.Collections;
+import java.util.Objects;
+import java.util.Set;
 
 import static com.a02.boot.framework.common.enums.ResponseEnum.TO_MANY_REQUESTS;
 
 /**
- * 限流切面
+ * 限流切面（基于单 Key 原子 Lua 固定窗口计数，兼容 Redis 单机与 Cluster）。
  */
 @Slf4j
 @Aspect
-@RequiredArgsConstructor
 public class RateLimiterAspect {
 
-    private final RedisTemplate<String, Object> redisTemplate;
-    private final ExpressionParser parser = new SpelExpressionParser();
-    private final DefaultParameterNameDiscoverer discoverer = new DefaultParameterNameDiscoverer();
+    /**
+     * 原子固定窗口限流脚本：
+     * <ul>
+     *   <li>仅在当前计数小于阈值时执行 {@code INCR}，避免已被拦截的请求继续抬高计数；</li>
+     *   <li>首次写入或异常残留无 TTL 键（{@code PTTL < 0}）时在同一原子脚本内设置 {@code PEXPIRE}，杜绝永久锁死；</li>
+     *   <li>返回 {@code 1} 表示放行，{@code 0} 表示触发限流。</li>
+     * </ul>
+     */
+    static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = createRateLimitScript();
+
+    private final StringRedisTemplate stringRedisTemplate;
+    private final ProtectionUserResolver userResolver;
+    private final Clock clock;
+    private final ProtectionSpelEvaluator spelEvaluator = new ProtectionSpelEvaluator();
+
+    public RateLimiterAspect(StringRedisTemplate stringRedisTemplate) {
+        this(stringRedisTemplate, new SaTokenProtectionUserResolver(), Clock.systemUTC());
+    }
+
+    public RateLimiterAspect(StringRedisTemplate stringRedisTemplate, ProtectionUserResolver userResolver) {
+        this(stringRedisTemplate, userResolver, Clock.systemUTC());
+    }
+
+    RateLimiterAspect(StringRedisTemplate stringRedisTemplate, ProtectionUserResolver userResolver, Clock clock) {
+        this.stringRedisTemplate = Objects.requireNonNull(stringRedisTemplate, "stringRedisTemplate must not be null");
+        this.userResolver = userResolver != null ? userResolver : new SaTokenProtectionUserResolver();
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    private static DefaultRedisScript<Long> createRateLimitScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setResultType(Long.class);
+        script.setScriptText("""
+                local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+                local limit = tonumber(ARGV[1])
+                if current >= limit then
+                    return 0
+                end
+                local nextVal = redis.call('INCR', KEYS[1])
+                if nextVal == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+                    redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2]))
+                end
+                return 1
+                """);
+        return script;
+    }
 
     @Before("@annotation(com.a02.boot.framework.protection.ratelimiter.RateLimiter) || @annotation(com.a02.boot.framework.protection.ratelimiter.RateLimiters)")
     public void doBefore(JoinPoint joinPoint) {
-        MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-        Method method = signature.getMethod();
-
-        // 获取所有限流注解
-        RateLimiter[] rateLimiters = method.getAnnotationsByType(RateLimiter.class);
-
-        // 依次检查每个限流规则
+        Set<RateLimiter> rateLimiters = resolveRateLimiters(joinPoint);
+        if (rateLimiters.isEmpty()) {
+            return;
+        }
+        int ruleIndex = 0;
         for (RateLimiter rateLimiter : rateLimiters) {
-            checkRateLimit(joinPoint, rateLimiter);
+            checkRateLimit(joinPoint, rateLimiter, ruleIndex++);
         }
     }
 
-    private void checkRateLimit(JoinPoint joinPoint, RateLimiter rateLimiter) {
+    private Set<RateLimiter> resolveRateLimiters(JoinPoint joinPoint) {
+        Method specificMethod = ProtectionSpelEvaluator.resolveSpecificMethod(joinPoint);
+        Set<RateLimiter> rateLimiters = AnnotatedElementUtils.findMergedRepeatableAnnotations(
+                specificMethod, RateLimiter.class, RateLimiters.class);
+        if (!rateLimiters.isEmpty()) {
+            return rateLimiters;
+        }
+        Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        return AnnotatedElementUtils.findMergedRepeatableAnnotations(
+                signatureMethod, RateLimiter.class, RateLimiters.class);
+    }
 
-        String key = buildKey(joinPoint, rateLimiter);
+    private void checkRateLimit(JoinPoint joinPoint, RateLimiter rateLimiter, int ruleIndex) {
+        if (rateLimiter.count() <= 0) {
+            throw new IllegalArgumentException("限流阈值 count 必须大于 0");
+        }
+        if (rateLimiter.time() <= 0) {
+            throw new IllegalArgumentException("限流时间窗口 time 必须大于 0");
+        }
+        long windowMillis = rateLimiter.timeUnit().toMillis(rateLimiter.time());
+        if (windowMillis <= 0) {
+            throw new IllegalArgumentException("限流时间窗口换算为毫秒后必须大于 0");
+        }
 
-        // 获取请求信息
+        String baseKey = buildKey(joinPoint, rateLimiter);
+        long windowStart = (clock.millis() / windowMillis) * windowMillis;
+        // 包含规则序号与窗口毫秒数，防止同方法叠加多条 @RateLimiter 规则在整点/公共窗口边界共享同一 Redis Key
+        String windowKey = baseKey + ":r" + ruleIndex + ":" + windowMillis + ":" + windowStart;
+
+        Long allowed = stringRedisTemplate.execute(
+                RATE_LIMIT_SCRIPT,
+                Collections.singletonList(windowKey),
+                String.valueOf(rateLimiter.count()),
+                String.valueOf(windowMillis)
+        );
+
+        if (!Long.valueOf(1L).equals(allowed)) {
+            if (log.isWarnEnabled()) {
+                logEvent(false, joinPoint, rateLimiter, baseKey);
+            }
+            String message = StringUtils.hasText(rateLimiter.message())
+                    ? rateLimiter.message()
+                    : TO_MANY_REQUESTS.getMessage();
+            throw new BizException(TO_MANY_REQUESTS.getCode(), message);
+        }
+
+        if (log.isDebugEnabled()) {
+            logEvent(true, joinPoint, rateLimiter, baseKey);
+        }
+    }
+
+    private void logEvent(boolean allowed, JoinPoint joinPoint, RateLimiter rateLimiter, String baseKey) {
         HttpServletRequest request = getRequest();
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
         String method = signature.getDeclaringTypeName() + "." + signature.getName();
         String httpMethod = request != null ? request.getMethod() : "UNKNOWN";
         String uri = request != null ? request.getRequestURI() : "UNKNOWN";
         String ip = request != null ? IPUtils.getIpAddr(request) : "UNKNOWN";
-        Long userId = getCurrentUserId();
-
-        long windowMillis = rateLimiter.timeUnit().toMillis(rateLimiter.time());
-        long windowStart = (System.currentTimeMillis() / windowMillis) * windowMillis;
-        String windowKey = key + ":" + windowStart;
-
-        Long currentCount = redisTemplate.opsForValue().increment(windowKey);
-        if (currentCount != null && currentCount == 1) {
-            redisTemplate.expire(windowKey, rateLimiter.time(), rateLimiter.timeUnit());
-        }
-
-        if (currentCount == null || currentCount > rateLimiter.count()) {
-            log.warn("[限流拦截] 请求被限流 | URI: {} {} | 方法: {} | 用户ID: {} | IP: {} | 限流Key: {} | 限流规则: {}次/{}{} | 限流类型: {}",
-                    httpMethod, uri, method, userId, ip, key, rateLimiter.count(), rateLimiter.time(),
-                    rateLimiter.timeUnit().name().toLowerCase(), rateLimiter.limitType());
-            throw new BizException(TO_MANY_REQUESTS.getCode(), TO_MANY_REQUESTS.getMessage());
-        }
-
-        if (log.isDebugEnabled()) {
+        String userId = userResolver.resolveUserId();
+        if (allowed) {
             log.debug("[限流通过] URI: {} {} | 方法: {} | 用户ID: {} | IP: {} | 限流Key: {} | 限流规则: {}次/{}{}",
-                    httpMethod, uri, method, userId, ip, key, rateLimiter.count(), rateLimiter.time(),
+                    httpMethod, uri, method, userId, ip, baseKey, rateLimiter.count(), rateLimiter.time(),
                     rateLimiter.timeUnit().name().toLowerCase());
+        } else {
+            log.warn("[限流拦截] 请求被限流 | URI: {} {} | 方法: {} | 用户ID: {} | IP: {} | 限流Key: {} | 限流规则: {}次/{}{} | 限流类型: {}",
+                    httpMethod, uri, method, userId, ip, baseKey, rateLimiter.count(), rateLimiter.time(),
+                    rateLimiter.timeUnit().name().toLowerCase(), rateLimiter.limitType());
         }
     }
 
@@ -96,53 +172,28 @@ public class RateLimiterAspect {
                 .append(methodKey);
 
         switch (rateLimiter.limitType()) {
-            case IP -> keyBuilder.append(":").append(getClientIp());
-            case USER -> keyBuilder.append(":").append(getUserId());
+            case IP -> keyBuilder.append(":ip:").append(getClientIp());
+            case USER -> keyBuilder.append(":user:").append(getUserIdOrAnonymous());
             case CUSTOM -> {
-                String customKey = parseSpEL(joinPoint, rateLimiter.key());
-                if (StrUtil.isNotBlank(customKey)) {
-                    keyBuilder.append(":").append(customKey);
-                } else {
-                    log.warn("[限流警告] CUSTOM 类型限流 Key 解析为空，使用默认 Key | 方法: {} | SpEL: {}", methodKey, rateLimiter.key());
+                String customKey;
+                try {
+                    customKey = spelEvaluator.evaluateToString(joinPoint, rateLimiter.key());
+                } catch (RuntimeException ex) {
+                    log.error("[限流错误] CUSTOM SpEL 表达式解析失败 | 方法: {} | SpEL: {} | 错误: {}",
+                            methodKey, rateLimiter.key(), ex.getMessage(), ex);
+                    throw new BizException(ResponseEnum.INTERNAL_SERVER_ERROR.getCode(), "限流规则配置异常");
                 }
+                if (!StringUtils.hasText(customKey)) {
+                    log.warn("[限流错误] CUSTOM 限流 Key 解析为空，拒绝降级为全局桶 | 方法: {} | SpEL: {}",
+                            methodKey, rateLimiter.key());
+                    throw new BizException(ResponseEnum.BAD_REQUEST.getCode(), "限流标识不能为空");
+                }
+                keyBuilder.append(":custom:").append(customKey);
             }
-            default -> {
-            }
+            case DEFAULT -> keyBuilder.append(":default");
         }
 
         return keyBuilder.toString();
-    }
-
-    /**
-     * 解析 SpEL 表达式
-     */
-    private String parseSpEL(JoinPoint joinPoint, String spel) {
-        if (StrUtil.isBlank(spel)) {
-            return "";
-        }
-
-        try {
-            MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-            Method method = signature.getMethod();
-            String[] parameterNames = discoverer.getParameterNames(method);
-            Object[] args = joinPoint.getArgs();
-
-            // 创建 SpEL 上下文
-            EvaluationContext context = new StandardEvaluationContext();
-            if (parameterNames != null) {
-                for (int i = 0; i < parameterNames.length; i++) {
-                    context.setVariable(parameterNames[i], args[i]);
-                }
-            }
-
-            // 解析表达式
-            Expression expression = parser.parseExpression(spel);
-            Object value = expression.getValue(context);
-            return value != null ? value.toString() : "";
-        } catch (Exception e) {
-            log.error("[限流错误] SpEL 表达式解析失败 | SpEL: {} | 错误: {}", spel, e.getMessage(), e);
-            return "";
-        }
     }
 
     private HttpServletRequest getRequest() {
@@ -158,25 +209,8 @@ public class RateLimiterAspect {
         return IPUtils.getIpAddr(request);
     }
 
-    private String getUserId() {
-        if (!StpUtil.isLogin()) {
-            return "anonymous";
-        }
-        return String.valueOf(StpUtil.getLoginId());
-    }
-
-    private Long getCurrentUserId() {
-        if (!StpUtil.isLogin()) {
-            return null;
-        }
-        Object loginId = StpUtil.getLoginId();
-        if (loginId instanceof Number number) {
-            return number.longValue();
-        }
-        try {
-            return Long.parseLong(String.valueOf(loginId));
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+    private String getUserIdOrAnonymous() {
+        String userId = userResolver.resolveUserId();
+        return StringUtils.hasText(userId) ? userId : "anonymous";
     }
 }

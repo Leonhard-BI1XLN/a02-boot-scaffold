@@ -1,6 +1,8 @@
 package com.a02.boot.demo;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -63,5 +65,17 @@ class DemoControllerTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{\"username\":", "{\"username\":{}}"})
+    void unreadableUserBodyReturnsBadRequest(String body) throws Exception {
+        mockMvc.perform(post("/demo/users")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("请求参数错误"))
+                .andExpect(jsonPath("$.data").isEmpty());
     }
 }
