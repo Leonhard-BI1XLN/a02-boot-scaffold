@@ -423,7 +423,7 @@ public class RedisUtils {
      */
     public static <T> void setCacheMapValue(final String key, final String hKey, final T value) {
         RMap<String, T> rMap = CLIENT.getMap(key);
-        rMap.put(hKey, value);
+        rMap.fastPut(hKey, value);
     }
 
     /**

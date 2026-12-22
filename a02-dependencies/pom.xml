@@ -313,6 +313,11 @@
                 <artifactId>a02-spring-boot-starter-xxl-job</artifactId>
                 <version>${reversion}</version>
             </dependency>
+            <dependency>
+                <groupId>com.a02.boot</groupId>
+                <artifactId>a02-module-shipping</artifactId>
+                <version>${reversion}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

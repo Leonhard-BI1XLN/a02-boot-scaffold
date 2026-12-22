@@ -83,24 +83,6 @@ Swagger：<http://localhost:8083/swagger-ui.html>
 mvn -B -ntp clean verify
 ```
 
-## 批量参数校验
-
-在请求 DTO 中，可把 core 提供的校验注解放到集合元素、Map 键或值上。例如：
-
-```java
-class BatchRequest {
-    @NotEmpty
-    List<@NotBlank @Mobile String> mobiles;
-
-    Map<String, @Flag({"0", "1"}) Integer> flags;
-}
-```
-
-这里的 `@Mobile`、`@Flag` 来自 `com.a02.boot.framework.core.validation`。
-在控制器中用 `@Valid @RequestBody BatchRequest request` 触发校验。
-`@NotEmpty` 要求列表非空，`@NotBlank` 要求每项非空白，`@Mobile` 检查每一项的格式。
-校验失败时，Jakarta Validation 的违规路径中包含对应的列表下标或 Map 键。
-
 ## 自定义 MyBatis-Plus 分页
 
 默认拦截器链包含分页和乐观锁。应用已有一条完整的 `MybatisPlusInterceptor` 链时，重复分页可能导致查询返回空页或生成两次 `LIMIT`。可在应用配置中关闭默认链。

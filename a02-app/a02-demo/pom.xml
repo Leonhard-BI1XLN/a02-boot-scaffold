@@ -19,6 +19,11 @@
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>com.a02.boot</groupId>
+            <artifactId>a02-module-shipping</artifactId>
+        </dependency>
+
         <!-- Web Starter -->
         <dependency>
             <groupId>com.a02.boot</groupId>

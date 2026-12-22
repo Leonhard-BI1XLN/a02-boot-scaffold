@@ -38,6 +38,7 @@ public final class TreeUtils {
 
     /**
      * 将平铺列表构建为树结构，并指定根节点 parentId。
+     * 非空标识仅匹配指定的根节点，其他孤立或自引用节点不会成为根节点。
      *
      * @param nodes          平铺节点列表
      * @param idGetter       节点 id 获取函数
@@ -62,8 +63,8 @@ public final class TreeUtils {
         }
 
         List<T> nodeList = new ArrayList<>(nodes);
-        Map<K, T> idToNodeMap = new LinkedHashMap<>(nodeList.size() * 2);
-        Map<T, List<T>> childrenMap = new IdentityHashMap<>(nodeList.size());
+        // 直接按父 ID 找到待填充的列表，不需要再以节点对象为键建立第二份索引。
+        Map<K, List<T>> childrenById = new HashMap<>(nodeList.size() * 2);
 
         // 将列表转为Map，key为ID，值为对象。并且初始化对象的子节点
         for (T node : nodeList) {
@@ -71,32 +72,27 @@ public final class TreeUtils {
             if (id == null) {
                 throw new IllegalArgumentException("node id can not be null: " + node);
             }
-            if (idToNodeMap.containsKey(id)) {
+            List<T> children = new ArrayList<>();
+            if (childrenById.putIfAbsent(id, children) != null) {
+                // ID重复
                 throw new IllegalArgumentException("duplicate node id: " + id);
             }
-            idToNodeMap.put(id, node);
-
-            List<T> children = new ArrayList<>();
-            childrenMap.put(node, children);
             childrenSetter.accept(node, children);
         }
 
         List<T> roots = new ArrayList<>();
         for (T node : nodeList) {
-            // 获取节点ID
-            K id = idGetter.apply(node);
-            // 获取parent ID
             K parentId = parentIdGetter.apply(node);
 
             if (Objects.equals(parentId, rootParentId)) {
                 roots.add(node);
-            } else if (rootParentId == null && !idToNodeMap.containsKey(parentId)) {
+                continue;
+            }
+            List<T> siblings = childrenById.get(parentId);
+            if (siblings != null) {
+                siblings.add(node);
+            } else if (rootParentId == null) {
                 roots.add(node);
-            } else {
-                T parent = idToNodeMap.get(parentId);
-                if (parent != null) {
-                    childrenMap.get(parent).add(node);
-                }
             }
         }
 

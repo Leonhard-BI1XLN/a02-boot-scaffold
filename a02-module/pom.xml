@@ -15,6 +15,7 @@
     <description>业务模块聚合层</description>
 
     <modules>
+        <module>a02-module-shipping</module>
     </modules>
 
 </project>

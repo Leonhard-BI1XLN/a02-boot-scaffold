@@ -69,8 +69,10 @@ public class RedisAutoConfiguration {
                     .setCodec(codec);
             
             PropertyMapper mapper = PropertyMapper.get().alwaysApplyingWhenNonNull();
+            // Spring Boot 已选定连接模式时，只应用对应的参数。空 Config 保留原来的初始化行为。
+            boolean modeSelected = config.isSingleConfig() || config.isClusterConfig() || config.isSentinelConfig();
             var single = redissonProperties.getSingleServerConfig();
-            if (single != null) {
+            if (single != null && (!modeSelected || config.isSingleConfig())) {
                 var server = config.useSingleServer();
                 mapper.from(single::getTimeout).to(server::setTimeout);
                 mapper.from(single::getClientName).to(server::setClientName);
@@ -80,7 +82,7 @@ public class RedisAutoConfiguration {
                 mapper.from(single::getConnectionPoolSize).to(server::setConnectionPoolSize);
             }
             var cluster = redissonProperties.getClusterServersConfig();
-            if (cluster != null) {
+            if (cluster != null && (!modeSelected || config.isClusterConfig())) {
                 var server = config.useClusterServers();
                 mapper.from(cluster::getTimeout).to(server::setTimeout);
                 mapper.from(cluster::getClientName).to(server::setClientName);

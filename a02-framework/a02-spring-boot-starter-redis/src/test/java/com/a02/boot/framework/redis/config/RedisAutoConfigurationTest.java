@@ -18,10 +18,50 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class RedisAutoConfigurationTest {
 
+    private static final Map<String, String> BOTH_MODES = Map.of(
+            "redisson.single-server-config.timeout", "2300",
+            "redisson.cluster-servers-config.timeout", "4600");
+
     private void apply(Config config, Map<String, String> settings) {
         var binder = new Binder(new MapConfigurationPropertySource(settings));
         var properties = binder.bind("redisson", RedissonProperties.class).get();
         new RedisAutoConfiguration().redissonCustomizer(properties).customize(config);
+    }
+
+    @Test
+    void singleServerIgnoresClusterSettings() {
+        var config = new Config();
+        var single = config.useSingleServer().setAddress("redis://localhost:6379");
+
+        apply(config, BOTH_MODES);
+
+        assertSame(single, ConfigSupport.getConfig(config));
+        assertEquals(2300, single.getTimeout());
+        assertEquals("redis://localhost:6379", single.getAddress());
+    }
+
+    @Test
+    void clusterIgnoresSingleServerSettings() {
+        var config = new Config();
+        var cluster = config.useClusterServers().addNodeAddress("redis://localhost:7000");
+
+        apply(config, BOTH_MODES);
+
+        assertSame(cluster, ConfigSupport.getConfig(config));
+        assertEquals(4600, cluster.getTimeout());
+        assertTrue(cluster.getNodeAddresses().contains("redis://localhost:7000"));
+    }
+
+    @Test
+    void sentinelKeepsItsOwnSettings() {
+        var config = new Config();
+        var sentinel = config.useSentinelServers().setMasterName("orders").setTimeout(3200);
+
+        apply(config, BOTH_MODES);
+
+        assertSame(sentinel, ConfigSupport.getConfig(config));
+        assertEquals(3200, sentinel.getTimeout());
+        assertEquals("orders", sentinel.getMasterName());
     }
 
     @Test
